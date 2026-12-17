@@ -17,7 +17,7 @@ if (!$slug) {
 $articleModel = new Article();
 $article = $articleModel->getBySlug($slug);
 
-if (!$article) {
+if (!$article || ($article['status'] !== 'published' && !(new Auth())->isLoggedIn())) {
     http_response_code(404);
     $pageTitle = 'Article non trouvé';
     ob_start();
@@ -355,28 +355,28 @@ $ttsText = trim(preg_replace('/\s+/', ' ', $ttsText));
 <?php if ($article['main_points']): ?>
 <div class="article-section">
     <h2>Points principaux</h2>
-    <?= addImageCaption($article['main_points'], $articleUrl) ?>
+    <?= filterBasicHtml(addImageCaption($article['main_points'], $articleUrl)) ?>
 </div>
 <?php endif; ?>
 
 <?php if ($article['summary']): ?>
 <div class="article-section">
     <h2>Résumé</h2>
-    <?= addImageCaption($article['summary'], $articleUrl) ?>
+    <?= filterBasicHtml(addImageCaption($article['summary'], $articleUrl)) ?>
 </div>
 <?php endif; ?>
 
 <?php if ($article['human_rights_analysis']): ?>
 <div class="human-rights-box">
     <h3>Analyse sous l'angle des droits humains</h3>
-    <?= $article['human_rights_analysis'] ?>
+    <?= filterBasicHtml($article['human_rights_analysis']) ?>
 </div>
 <?php endif; ?>
 
 <?php if ($article['content']): ?>
 <div class="article-section">
     <h2>Contenu</h2>
-    <div class="article-content"><?= addImageCaption($article['content'], $articleUrl) ?></div>
+    <div class="article-content"><?= filterBasicHtml(addImageCaption($article['content'], $articleUrl)) ?></div>
 </div>
 <?php endif; ?>
 
@@ -439,7 +439,7 @@ function shareOnLinkedin() {
 }
 
 // Text-to-Speech
-const ttsText = <?= json_encode($ttsText ?? '') ?>;
+const ttsText = <?= json_encode($ttsText ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 let ttsUtterance = null;
 let ttsPlaying = false;
 
@@ -536,7 +536,7 @@ function ttsUpdateRate() {
 
 function confirmDelete(id) {
     if (confirm('Êtes-vous sûr de vouloir supprimer cet article ?')) {
-        fetch('<?= url('api/index.php?action=articles') ?>' + '/' + id, { method: 'DELETE' })
+        fetch('<?= url('api/index.php?action=articles') ?>' + '/' + id, { method: 'DELETE', headers: { 'X-CSRF-Token': '<?= csrf_token() ?>' } })
             .then(response => response.json())
             .then(data => {
                 if (data.success) {

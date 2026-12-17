@@ -4,14 +4,14 @@
  */
 require_once __DIR__ . '/config.php';
 
-$status = $_GET['status'] ?? null;
+$auth = new Auth();
+$isAdmin = $auth->isAdmin();
+// Visiteurs anonymes : uniquement les contenus publiés
+$status = $auth->isLoggedIn() ? ($_GET['status'] ?? null) : 'published';
 $pageTitle = 'Articles' . ($status === 'draft' ? ' - Brouillons' : '') . ' - ' . SITE_NAME;
 
 $articleModel = new Article();
 $articles = $articleModel->getAll($status);
-
-$auth = new Auth();
-$isAdmin = $auth->isAdmin();
 
 ob_start();
 ?>

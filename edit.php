@@ -32,6 +32,7 @@ $alert = null;
 
 // Traitement du formulaire
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_require_post();
     $title = trim($_POST['title'] ?? '');
     $summary = trim($_POST['summary'] ?? '');
     $mainPoints = trim($_POST['main_points'] ?? '');
@@ -76,6 +77,7 @@ ob_start();
 
 <div class="editor-container">
     <form method="post" action="">
+    <?= csrf_field() ?>
         <div class="form-group">
             <label for="title">Titre *</label>
             <input type="text" id="title" name="title" required value="<?= htmlspecialchars($article['title']) ?>">
@@ -114,7 +116,7 @@ ob_start();
 
         <div class="form-group">
             <label for="summary">Résumé</label>
-            <textarea id="summary" name="summary" rows="4" class="tinymce-summary"><?= $article['summary'] ?? '' ?></textarea>
+            <textarea id="summary" name="summary" rows="4" class="tinymce-summary"><?= htmlspecialchars($article['summary'] ?? '') ?></textarea>
         </div>
 
         <!-- Analyse des droits humains désactivée -->
@@ -197,6 +199,7 @@ tinymce.init({
     block_formats: 'Paragraphe=p; Titre 1=h1; Titre 2=h2; Titre 3=h3; Titre 4=h4; Préformaté=pre',
     images_upload_url: '<?= url('api/index.php?action=upload') ?>',
     images_upload_credentials: true,
+    images_upload_handler: function (blobInfo, progress) { return wikitipsUploadHandler(blobInfo, progress); },
     automatic_uploads: true,
     file_picker_types: 'image',
     content_style: 'body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }',
@@ -221,7 +224,7 @@ function fetchOgImageFromSource() {
 
     fetch('<?= url('api/index.php?action=fetch-og-image') ?>', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': '<?= csrf_token() ?>' },
         body: JSON.stringify({ url: sourceUrl })
     })
     .then(function(response) { return response.json(); })
@@ -244,7 +247,7 @@ function fetchOgImageFromSource() {
 
 function confirmDelete() {
     if (confirm('Êtes-vous sûr de vouloir supprimer cet article ?')) {
-        fetch('<?= url('api/index.php?action=articles') ?>/<?= $id ?>', { method: 'DELETE' })
+        fetch('<?= url('api/index.php?action=articles') ?>/<?= $id ?>', { method: 'DELETE', headers: { 'X-CSRF-Token': '<?= csrf_token() ?>' } })
             .then(response => response.json())
             .then(data => {
                 if (data.success) {

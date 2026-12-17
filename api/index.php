@@ -10,7 +10,7 @@ require_once __DIR__ . '/../config.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, X-CSRF-Token');
 
 // Gérer les requêtes OPTIONS (preflight)
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -87,11 +87,16 @@ function handleRequest(string $method, array $segments, array $input): array {
  * Gérer les articles
  */
 function handleArticles(string $method, ?string $id, array $input): array {
+    $isLoggedIn = (new Auth())->isLoggedIn();
+
     if (in_array($method, ['POST', 'PUT', 'DELETE'])) {
-        $auth = new Auth();
-        if (!$auth->isLoggedIn()) {
+        if (!$isLoggedIn) {
             http_response_code(401);
             return ['error' => true, 'message' => 'Authentification requise'];
+        }
+        if (!csrf_is_valid($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+            http_response_code(403);
+            return ['error' => true, 'message' => 'Jeton de sécurité invalide'];
         }
     }
 
@@ -101,7 +106,8 @@ function handleArticles(string $method, ?string $id, array $input): array {
         case 'GET':
             if ($id) {
                 $result = is_numeric($id) ? $article->getById((int)$id) : $article->getBySlug($id);
-                if (!$result) {
+                // Les brouillons ne sont visibles que par les utilisateurs connectés
+                if (!$result || (!$isLoggedIn && $result['status'] !== 'published')) {
                     http_response_code(404);
                     return ['error' => true, 'message' => 'Article non trouvé'];
                 }
@@ -115,6 +121,13 @@ function handleArticles(string $method, ?string $id, array $input): array {
                 $results = $article->search($search);
             } else {
                 $results = $article->getAll($status);
+            }
+
+            // Visiteurs anonymes : publiés uniquement
+            if (!$isLoggedIn) {
+                $results = array_values(array_filter($results, function ($r) {
+                    return ($r['status'] ?? '') === 'published';
+                }));
             }
 
             return ['success' => true, 'data' => $results];
@@ -197,9 +210,14 @@ function handleAnalyze(string $method, array $input): array {
         return ['error' => true, 'message' => 'Méthode non autorisée'];
     }
 
-    // Vérifier la clé API (pour l'extension)
-    $apiKey = $_SERVER['HTTP_X_API_KEY'] ?? '';
-    if ($apiKey !== API_SECRET_KEY && API_SECRET_KEY !== 'change_this_secret_key_in_production') {
+    // Vérifier la clé API (pour l'extension). Sans clé configurée, l'endpoint reste fermé.
+    $expectedKey = (string)API_SECRET_KEY;
+    if ($expectedKey === '') {
+        http_response_code(503);
+        return ['error' => true, 'message' => 'API d\'analyse non configurée (API_SECRET_KEY)'];
+    }
+    $apiKey = (string)($_SERVER['HTTP_X_API_KEY'] ?? '');
+    if ($apiKey === '' || !hash_equals($expectedKey, $apiKey)) {
         http_response_code(401);
         return ['error' => true, 'message' => 'Clé API invalide'];
     }
@@ -267,6 +285,16 @@ function handleGenerateReview(string $method, ?string $id): array {
         return ['error' => true, 'message' => 'Méthode non autorisée'];
     }
 
+    // Réservé aux utilisateurs connectés (appels Claude facturés + écriture en base)
+    if (!(new Auth())->isLoggedIn()) {
+        http_response_code(401);
+        return ['error' => true, 'message' => 'Authentification requise'];
+    }
+    if (!csrf_is_valid($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+        http_response_code(403);
+        return ['error' => true, 'message' => 'Jeton de sécurité invalide'];
+    }
+
     if (!$id || !is_numeric($id)) {
         http_response_code(400);
         return ['error' => true, 'message' => 'ID d\'article requis'];
@@ -319,6 +347,10 @@ function handleUpload(string $method): array {
     if (empty($_SESSION['user_id'])) {
         http_response_code(401);
         return ['error' => true, 'message' => 'Authentification requise'];
+    }
+    if (!csrf_is_valid($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($_POST['csrf_token'] ?? null))) {
+        http_response_code(403);
+        return ['error' => true, 'message' => 'Jeton de sécurité invalide'];
     }
 
     // Vérifier qu'un fichier a été uploadé
@@ -409,6 +441,10 @@ function handleFetchOgImage(string $method): array {
     if (empty($_SESSION['user_id'])) {
         http_response_code(401);
         return ['error' => true, 'message' => 'Authentification requise'];
+    }
+    if (!csrf_is_valid($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
+        http_response_code(403);
+        return ['error' => true, 'message' => 'Jeton de sécurité invalide'];
     }
 
     $input = json_decode(file_get_contents('php://input'), true) ?? [];

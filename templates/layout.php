@@ -223,6 +223,12 @@
         <p>Merci à Althea Williams pour aide précieuse et acérée</p>
     </footer>
 
+    <script>
+        window.APP_CONFIG = {
+            apiUrl: '<?= url('api/index.php?action=') ?>',
+            csrfToken: '<?= csrf_token() ?>'
+        };
+    </script>
     <script src="<?= url('assets/js/app.js') ?>?v=<?= time() ?>"></script>
 </body>
 </html>

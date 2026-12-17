@@ -123,10 +123,12 @@ function closeMobileMenu() {
  * Fonction utilitaire pour les appels API
  */
 async function apiCall(endpoint, method = 'GET', data = null) {
+    const apiUrl = window.APP_CONFIG ? window.APP_CONFIG.apiUrl : '/api/index.php?action=';
     const options = {
         method: method,
         headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': window.APP_CONFIG ? window.APP_CONFIG.csrfToken : ''
         }
     };
 
@@ -134,8 +136,35 @@ async function apiCall(endpoint, method = 'GET', data = null) {
         options.body = JSON.stringify(data);
     }
 
-    const response = await fetch('/api/' + endpoint, options);
+    const response = await fetch(apiUrl + endpoint, options);
     return response.json();
+}
+
+/**
+ * Upload d'images pour TinyMCE : envoie le jeton CSRF avec la requête
+ */
+function wikitipsUploadHandler(blobInfo, progress) {
+    return new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        var uploadUrl = window.APP_CONFIG ? window.APP_CONFIG.apiUrl + 'upload' : '/api/index.php?action=upload';
+        xhr.open('POST', uploadUrl);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('X-CSRF-Token', window.APP_CONFIG ? window.APP_CONFIG.csrfToken : '');
+        xhr.upload.onprogress = function (e) { progress(e.loaded / e.total * 100); };
+        xhr.onload = function () {
+            var json;
+            try { json = JSON.parse(xhr.responseText); } catch (err) { reject('Réponse invalide du serveur'); return; }
+            if (xhr.status < 200 || xhr.status >= 300 || !json.location) {
+                reject((json && json.error) ? json.error : 'Erreur HTTP: ' + xhr.status);
+                return;
+            }
+            resolve(json.location);
+        };
+        xhr.onerror = function () { reject('Erreur réseau lors de l\'upload'); };
+        var formData = new FormData();
+        formData.append('file', blobInfo.blob(), blobInfo.filename());
+        xhr.send(formData);
+    });
 }
 
 /**

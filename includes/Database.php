@@ -120,14 +120,24 @@ class Database {
             )
         ");
 
-        // Créer un utilisateur admin par défaut si aucun n'existe
+        // Créer un compte admin initial si aucun n'existe : mot de passe aléatoire,
+        // écrit une seule fois dans le journal d'erreurs du serveur
         $stmt = $this->pdo->query("SELECT COUNT(*) FROM users");
         if ((int)$stmt->fetchColumn() === 0) {
-            // Mot de passe par défaut: admin123 (à changer immédiatement!)
-            $defaultPassword = password_hash('admin123', PASSWORD_DEFAULT);
+            $initialPassword = bin2hex(random_bytes(12));
             $this->pdo->prepare("INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, ?)")
-                ->execute(['admin', 'admin@example.com', $defaultPassword, 'admin']);
+                ->execute(['admin', 'admin@example.com', password_hash($initialPassword, PASSWORD_DEFAULT), 'admin']);
+            error_log('News: compte admin initial créé (utilisateur: admin, mot de passe: ' . $initialPassword . '). Changez-le immédiatement.');
         }
+
+        // Limitation des tentatives de connexion par adresse IP
+        $this->pdo->exec("
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                ip TEXT PRIMARY KEY,
+                failures INTEGER NOT NULL DEFAULT 0,
+                locked_until INTEGER NOT NULL DEFAULT 0
+            )
+        ");
 
         // Table des pages (pour contenu modifiable comme l'accueil)
         $this->pdo->exec("
