@@ -11,7 +11,7 @@ if (file_exists(__DIR__ . '/config.local.php')) {
 
 // Mode debug (à désactiver en production)
 if (!defined('DEBUG_MODE')) {
-    define('DEBUG_MODE', true);
+    define('DEBUG_MODE', false);
 }
 
 // Configuration de la base de données SQLite
@@ -54,7 +54,8 @@ if (!defined('SITE_URL')) {
 
 // Configuration de sécurité
 if (!defined('API_SECRET_KEY')) {
-    define('API_SECRET_KEY', getenv('API_SECRET_KEY') ?: 'change_this_secret_key_in_production');
+    // Vide = API d'analyse désactivée (aucune valeur par défaut connue)
+    define('API_SECRET_KEY', getenv('API_SECRET_KEY') ?: '');
 }
 
 // Configuration Bluesky (AT Protocol)
@@ -148,6 +149,8 @@ if (!defined('BASE_PATH')) {
     }
 }
 
+require_once __DIR__ . '/includes/Helpers.php';
+
 /**
  * Génère une URL avec le chemin de base
  */
@@ -158,28 +161,63 @@ function url(string $path = ''): string {
 
 /**
  * Récupère l'image og:image d'une URL source
- * Tente d'abord og:image, puis twitter:image, puis la première <img> de la page
+ * Tente d'abord og:image, puis twitter:image.
+ *
+ * Protection SSRF : seules les URLs http(s) vers des adresses publiques sont
+ * acceptées, l'adresse IP est épinglée (CURLOPT_RESOLVE) et chaque redirection
+ * est revalidée.
  */
 function fetchOgImage(string $url): ?string {
     if (empty($url) || !filter_var($url, FILTER_VALIDATE_URL)) {
         return null;
     }
 
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_MAXREDIRS => 5,
-        CURLOPT_TIMEOUT => 10,
-        CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; WikiTips/1.0)',
-        CURLOPT_SSL_VERIFYPEER => true,
-    ]);
+    $html = null;
+    $httpCode = 0;
+    $current = $url;
 
-    $html = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    for ($hop = 0; $hop <= 3; $hop++) {
+        $target = ia_resolve_public_target($current);
+        if ($target === null) {
+            return null;
+        }
+        [$host, $port, $ip] = $target;
 
-    if (!$html || $httpCode !== 200) {
+        $ch = curl_init($current);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HEADER => true,
+            CURLOPT_TIMEOUT => 10,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; WikiTips/1.0)',
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_RESOLVE => ["$host:$port:" . (str_contains($ip, ':') ? "[$ip]" : $ip)],
+            CURLOPT_MAXFILESIZE => 2 * 1024 * 1024,
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $headerSize = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        curl_close($ch);
+
+        if ($response === false) {
+            return null;
+        }
+
+        if ($httpCode >= 300 && $httpCode < 400) {
+            if (!preg_match('/^Location:\s*(\S+)/mi', substr($response, 0, $headerSize), $m)) {
+                return null;
+            }
+            $current = ia_absolute_url($current, trim($m[1]));
+            continue;
+        }
+
+        $html = substr($response, $headerSize);
+        break;
+    }
+
+    if ($html === null || $httpCode !== 200 || $html === '') {
         return null;
     }
 
@@ -201,6 +239,85 @@ function fetchOgImage(string $url): ?string {
     }
 
     return null;
+}
+
+/**
+ * Valide qu'une URL pointe vers une adresse publique et retourne [host, port, ip].
+ * Retourne null si le schéma n'est pas http(s) ou si l'hôte résout vers une adresse privée/réservée.
+ */
+function ia_resolve_public_target(string $url): ?array {
+    $parts = parse_url($url);
+    if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+        return null;
+    }
+    $scheme = strtolower($parts['scheme']);
+    if ($scheme !== 'http' && $scheme !== 'https') {
+        return null;
+    }
+    $host = strtolower(trim($parts['host'], '[]'));
+    $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
+
+    // Adresse littérale : vérifier directement
+    if (filter_var($host, FILTER_VALIDATE_IP)) {
+        $ips = [$host];
+    } else {
+        $ips = [];
+        foreach ((array)gethostbynamel($host) as $ip) {
+            $ips[] = $ip;
+        }
+        foreach ((array)@dns_get_record($host, DNS_AAAA) as $rec) {
+            if (!empty($rec['ipv6'])) {
+                $ips[] = $rec['ipv6'];
+            }
+        }
+    }
+    if (empty($ips)) {
+        return null;
+    }
+
+    // Plages IPv4 non couvertes par les filtres PHP (CGNAT, benchmark, multicast)
+    $extraDenied = ['100.64.0.0/10', '198.18.0.0/15', '192.0.0.0/24', '224.0.0.0/4'];
+
+    foreach ($ips as $ip) {
+        $public = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+        if ($public === false) {
+            return null; // au moins une adresse interne : on refuse
+        }
+        if (strpos($ip, ':') === false) {
+            foreach ($extraDenied as $cidr) {
+                if (ia_ipv4_in_cidr($ip, $cidr)) {
+                    return null;
+                }
+            }
+        }
+    }
+
+    return [$host, $port, $ips[0]];
+}
+
+/**
+ * Vérifie si une adresse IPv4 appartient à un bloc CIDR
+ */
+function ia_ipv4_in_cidr(string $ip, string $cidr): bool {
+    [$net, $bits] = explode('/', $cidr);
+    $mask = -1 << (32 - (int)$bits);
+    return (ip2long($ip) & $mask) === (ip2long($net) & $mask);
+}
+
+/**
+ * Résout une URL de redirection relative par rapport à l'URL courante
+ */
+function ia_absolute_url(string $base, string $location): string {
+    if (preg_match('#^https?://#i', $location)) {
+        return $location;
+    }
+    $b = parse_url($base);
+    $origin = $b['scheme'] . '://' . $b['host'] . (isset($b['port']) ? ':' . $b['port'] : '');
+    if (str_starts_with($location, '/')) {
+        return $origin . $location;
+    }
+    $dir = isset($b['path']) ? rtrim(dirname($b['path']), '/') : '';
+    return $origin . $dir . '/' . $location;
 }
 
 /**
@@ -269,8 +386,24 @@ function addImageCaption(string $html, string $url): string {
     return implode('', $parts);
 }
 
-// Démarrer la session tôt pour éviter "headers already sent"
+// En-têtes de sécurité (envoyés avant toute sortie)
+if (php_sapi_name() !== 'cli' && !headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+}
+
+// Session : cookie HttpOnly, SameSite, Secure en HTTPS. Démarrée tôt pour éviter "headers already sent"
 if (session_status() === PHP_SESSION_NONE && php_sapi_name() !== 'cli') {
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => $isHttps,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
     session_start();
 }
 

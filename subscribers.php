@@ -14,6 +14,7 @@ $mailchimp = new MailchimpService();
 
 // Traitement des actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_require_post();
     $action = $_POST['action'] ?? '';
 
     if ($action === 'send_test') {
@@ -163,6 +164,7 @@ define('MAILCHIMP_LIST_ID', 'votre-audience-id');</pre>
         <h2>Envoyer une newsletter</h2>
         <div class="editor-container">
             <form method="post" action="">
+            <?= csrf_field() ?>
                 <div class="form-group">
                     <label for="days">Période (nombre de jours)</label>
                     <input type="number" id="days" name="days" value="7" min="1" max="30" style="width: 100px;">

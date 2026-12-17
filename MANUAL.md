@@ -322,7 +322,7 @@ define('API_SECRET_KEY', 'votre-cle-secrete-aleatoire-32-caracteres');
 
 1. Accédez à `https://votresite.com/news/`
 2. La base de données est créée automatiquement
-3. Connectez-vous avec `admin` / `admin123`
+3. Connectez-vous avec `admin` et le mot de passe aléatoire écrit dans le journal d'erreurs PHP du serveur au premier lancement
 4. **Changez immédiatement le mot de passe admin**
 
 ### Installation extension Chrome
@@ -412,7 +412,7 @@ Ce fichier contient vos paramètres spécifiques :
 2. Cliquez sur **Connexion**
 3. Utilisez les identifiants par défaut :
    - Utilisateur : `admin`
-   - Mot de passe : `admin123`
+   - Mot de passe : aléatoire, voir le journal d'erreurs du serveur au premier lancement
 4. **Important** : Changez immédiatement le mot de passe via **Profil**
 
 #### Créer un utilisateur (administrateurs uniquement)

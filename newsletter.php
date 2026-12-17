@@ -10,6 +10,7 @@ $alert = null;
 
 // Traitement du formulaire d'inscription
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    csrf_require_post();
     if ($_POST['action'] === 'subscribe') {
         $email = filter_var($_POST['email'] ?? '', FILTER_VALIDATE_EMAIL);
         $firstName = trim($_POST['first_name'] ?? '');
@@ -68,6 +69,7 @@ ob_start();
         <h2>S'inscrire</h2>
         <div class="editor-container">
             <form method="post" action="">
+            <?= csrf_field() ?>
                 <input type="hidden" name="action" value="subscribe">
                 <div class="form-group">
                     <label for="email">Adresse email *</label>
@@ -95,6 +97,7 @@ ob_start();
         <h2>Se désabonner</h2>
         <div class="editor-container">
             <form method="post" action="">
+            <?= csrf_field() ?>
                 <input type="hidden" name="action" value="unsubscribe">
                 <div class="form-group">
                     <label for="unsub_email">Adresse email</label>

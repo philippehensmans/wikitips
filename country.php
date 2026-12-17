@@ -41,7 +41,7 @@ if (!$country) {
 }
 
 // Afficher les articles d'un pays
-$articles = $articleModel->getByCountry($country);
+$articles = $articleModel->getByCountry($country, (new Auth())->isLoggedIn() ? null : 'published');
 $pageTitle = htmlspecialchars($country) . ' - Articles - ' . SITE_NAME;
 
 ob_start();

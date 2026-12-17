@@ -15,6 +15,7 @@ $analysisResult = null;
 
 // Traitement du formulaire
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_require_post();
     $content = trim($_POST['content'] ?? '');
     $sourceUrl = trim($_POST['source_url'] ?? '');
 
@@ -87,6 +88,7 @@ ob_start();
 
 <div class="editor-container">
     <form method="post" action="">
+    <?= csrf_field() ?>
         <div class="form-group">
             <label for="source_url">URL source (optionnel)</label>
             <input type="url" id="source_url" name="source_url" placeholder="https://..." value="<?= htmlspecialchars($_POST['source_url'] ?? '') ?>">
